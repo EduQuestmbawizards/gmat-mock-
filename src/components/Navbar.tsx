@@ -68,7 +68,14 @@ export default function Navbar() {
         </nav>
 
         {/* Action Buttons */}
-        <div className="hidden sm:flex items-center gap-3">
+        <div className="hidden sm:flex items-center gap-2.5">
+          <button
+            onClick={() => handleNavigate('https://ai-planner.eduquest.org.in/')}
+            className="glass px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:text-white hover:border-cyan-500/40 cursor-pointer transition-all flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <span>🗓️ Session Planner</span>
+          </button>
+
           <button
             onClick={() => handleNavigate('https://gmat-interview-login.mbawizards.co.in/')}
             className="glass px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:border-cyan-500/40 cursor-pointer transition-all flex items-center gap-1.5"
@@ -79,7 +86,7 @@ export default function Navbar() {
 
           <button
             onClick={() => handleNavigate('https://gmat-interview-login.mbawizards.co.in/')}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-400 via-teal-300 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 cursor-pointer transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-1.5 hover:scale-[1.02]"
+            className="px-4 py-2 rounded-xl text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-400 via-teal-300 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 cursor-pointer transition-all shadow-lg shadow-cyan-500/20 flex items-center gap-1.5 hover:scale-[1.02] whitespace-nowrap"
           >
             <span>Start Free Mock</span>
             <ArrowRight size={14} />
@@ -117,6 +124,12 @@ export default function Navbar() {
             </a>
           ))}
           <div className="pt-4 border-t border-white/10 flex flex-col gap-2">
+            <button
+              onClick={() => handleNavigate('https://ai-planner.eduquest.org.in/')}
+              className="w-full py-2.5 rounded-xl text-xs font-semibold text-center text-slate-200 glass hover:border-cyan-500/40"
+            >
+              🗓️ Session Planner
+            </button>
             <button
               onClick={() => handleNavigate('https://gmat-interview-login.mbawizards.co.in/')}
               className="w-full py-2.5 rounded-xl text-xs font-bold text-center text-slate-950 bg-gradient-to-r from-cyan-400 to-emerald-400"

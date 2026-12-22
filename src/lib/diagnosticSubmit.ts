@@ -27,6 +27,20 @@ export interface DiagnosticSubmitResult {
 
 const DEFAULT_BACKEND_URL = 'https://gmat-interviewer-v2.onrender.com';
 
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs = 8000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function submitDiagnosticLead(
   payload: DiagnosticLeadPayload
 ): Promise<DiagnosticSubmitResult> {
@@ -49,8 +63,9 @@ export async function submitDiagnosticLead(
     }
 
     try {
-      const res = await fetch(`${supabaseUrl}/rest/v1/${supabaseTable}`, {
+      const res = await fetchWithTimeout(`${supabaseUrl}/rest/v1/${supabaseTable}`, {
         method: 'POST',
+        keepalive: true,
         headers: {
           'Content-Type': 'application/json',
           apikey: supabaseAnonKey,
@@ -92,8 +107,9 @@ export async function submitDiagnosticLead(
 
   const emailTask = (async () => {
     try {
-      const res = await fetch(`${backendBaseUrl}/api/public/diagnostic-lead`, {
+      const res = await fetchWithTimeout(`${backendBaseUrl}/api/public/diagnostic-lead`, {
         method: 'POST',
+        keepalive: true,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: payload.name,

@@ -22,9 +22,17 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle,
+  User,
+  Mail,
+  Phone,
+  Lock,
+  Loader2,
+  XCircle,
+  HelpCircle,
 } from 'lucide-react';
 import { mock01Full64Questions } from '../data/mock01Questions';
 import MathText from './MathText';
+import { submitDiagnosticLead } from '../lib/diagnosticSubmit';
 
 interface MockExam {
   id: string;
@@ -205,6 +213,14 @@ export default function MockTests() {
   const [selectedAnswers, setSelectedAnswers] = useState<{ [key: number]: string }>({ 0: 'A' });
   const [flaggedQuestions, setFlaggedQuestions] = useState<{ [key: number]: boolean }>({});
   const [isTestSubmitted, setIsTestSubmitted] = useState<boolean>(false);
+  const [isLeadFormCompleted, setIsLeadFormCompleted] = useState<boolean>(false);
+  const [leadName, setLeadName] = useState<string>('');
+  const [leadEmail, setLeadEmail] = useState<string>('');
+  const [leadPhone, setLeadPhone] = useState<string>('');
+  const [leadFormError, setLeadFormError] = useState<string>('');
+  const [isSubmittingLead, setIsSubmittingLead] = useState<boolean>(false);
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'correct' | 'incorrect' | 'unanswered'>('all');
+  const [reviewSectionFilter, setReviewSectionFilter] = useState<'All' | 'Quantitative' | 'Verbal' | 'Data Insights'>('All');
   const [timerSeconds, setTimerSeconds] = useState<number>(8100); // 135 Mins (8100s)
   const [showQuestionPalette, setShowQuestionPalette] = useState<boolean>(false);
 
@@ -257,7 +273,61 @@ export default function MockTests() {
     setFlaggedQuestions({});
     setCurrentQIndex(0);
     setIsTestSubmitted(false);
+    setIsLeadFormCompleted(false);
+    setLeadFormError('');
+    setReviewFilter('all');
+    setReviewSectionFilter('All');
     setTimerSeconds(8100);
+  };
+
+  const handleLeadFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nameTrimmed = leadName.trim();
+    const emailTrimmed = leadEmail.trim();
+    const phoneTrimmed = leadPhone.trim();
+
+    if (nameTrimmed.length < 2) {
+      setLeadFormError('Please enter your full name.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed)) {
+      setLeadFormError('Please enter a valid email address.');
+      return;
+    }
+    if (phoneTrimmed.replace(/\D/g, '').length < 7) {
+      setLeadFormError('Please enter a valid phone number (at least 7 digits).');
+      return;
+    }
+
+    setLeadFormError('');
+    setIsSubmittingLead(true);
+
+    try {
+      const timeSpentSeconds = Math.max(0, 8100 - timerSeconds);
+      await submitDiagnosticLead({
+        name: nameTrimmed,
+        email: emailTrimmed,
+        phone: phoneTrimmed,
+        totalScaled: report.totalScaled,
+        overallPercentile: report.overallPercentile,
+        quantScaled: report.quant.scaled,
+        quantCorrect: report.quant.correct,
+        quantTotal: report.quant.total,
+        verbalScaled: report.verbal.scaled,
+        verbalCorrect: report.verbal.correct,
+        verbalTotal: report.verbal.total,
+        diScaled: report.di.scaled,
+        diCorrect: report.di.correct,
+        diTotal: report.di.total,
+        totalCorrect: report.totalCorrect,
+        answeredCount: report.answeredCount,
+        totalAccuracy: report.totalAccuracy,
+        timeSpentSeconds,
+      });
+    } finally {
+      setIsSubmittingLead(false);
+      setIsLeadFormCompleted(true);
+    }
   };
 
   // Comprehensive calculation across all 64 questions of Mock 01
@@ -305,15 +375,86 @@ export default function MockTests() {
       return '55th %ile';
     };
 
+    const getSectionPercentile = (scaled: number) => {
+      if (scaled >= 86) return '96th %ile';
+      if (scaled >= 82) return '86th %ile';
+      if (scaled >= 78) return '72nd %ile';
+      if (scaled >= 74) return '55th %ile';
+      if (scaled >= 68) return '35th %ile';
+      return '18th %ile';
+    };
+
+    const topicMap = new Map<string, { topic: string; section: string; total: number; correct: number; answered: number }>();
+    const difficultyMap = new Map<string, { difficulty: string; total: number; correct: number; answered: number }>();
+
+    const questionResults = mock01Full64Questions.map((q, idx) => {
+      const userAns = selectedAnswers[idx] || '';
+      const isAnswered = Boolean(userAns);
+      const isCorrect = isAnswered && userAns.toUpperCase() === (q.correctAnswer || 'A').toUpperCase();
+      const status: 'correct' | 'incorrect' | 'unanswered' = !isAnswered
+        ? 'unanswered'
+        : isCorrect
+        ? 'correct'
+        : 'incorrect';
+
+      const topicKey = `${q.section}::${q.topic}`;
+      const existingTopic = topicMap.get(topicKey) || {
+        topic: q.topic,
+        section: q.section,
+        total: 0,
+        correct: 0,
+        answered: 0,
+      };
+      existingTopic.total += 1;
+      if (isAnswered) existingTopic.answered += 1;
+      if (isCorrect) existingTopic.correct += 1;
+      topicMap.set(topicKey, existingTopic);
+
+      const diffKey = q.difficulty || 'Standard';
+      const existingDiff = difficultyMap.get(diffKey) || {
+        difficulty: diffKey,
+        total: 0,
+        correct: 0,
+        answered: 0,
+      };
+      existingDiff.total += 1;
+      if (isAnswered) existingDiff.answered += 1;
+      if (isCorrect) existingDiff.correct += 1;
+      difficultyMap.set(diffKey, existingDiff);
+
+      return {
+        ...q,
+        index: idx,
+        userAnswer: userAns,
+        isCorrect,
+        status,
+      };
+    });
+
+    const topicBreakdown = Array.from(topicMap.values()).map((t) => ({
+      ...t,
+      accuracy: t.total > 0 ? Math.round((t.correct / t.total) * 100) : 0,
+    }));
+
+    const difficultyBreakdown = Array.from(difficultyMap.values()).map((d) => ({
+      ...d,
+      accuracy: d.total > 0 ? Math.round((d.correct / d.total) * 100) : 0,
+    }));
+
     return {
       totalCorrect,
       answeredCount,
+      unansweredCount: mock01Full64Questions.length - answeredCount,
+      incorrectCount: Math.max(0, answeredCount - totalCorrect),
       totalAccuracy,
       totalScaled,
       overallPercentile: getPercentile(totalScaled),
-      quant: { correct: quantCorrect, total: quantTotal, scaled: quantScaled, pct: getPercentile(totalScaled) },
-      verbal: { correct: verbalCorrect, total: verbalTotal, scaled: verbalScaled, pct: getPercentile(totalScaled) },
-      di: { correct: diCorrect, total: diTotal, scaled: diScaled, pct: getPercentile(totalScaled) },
+      quant: { correct: quantCorrect, total: quantTotal, scaled: quantScaled, pct: getSectionPercentile(quantScaled) },
+      verbal: { correct: verbalCorrect, total: verbalTotal, scaled: verbalScaled, pct: getSectionPercentile(verbalScaled) },
+      di: { correct: diCorrect, total: diTotal, scaled: diScaled, pct: getSectionPercentile(diScaled) },
+      topicBreakdown,
+      difficultyBreakdown,
+      questionResults,
     };
   };
 
@@ -718,52 +859,365 @@ export default function MockTests() {
                       </div>
                     </div>
                   </div>
-                ) : (
-                  /* Comprehensive Diagnostic Score Card across all 64 questions */
+                ) : !isLeadFormCompleted ? (
+                  /* Lead Capture Form before unlocking the Diagnostic Report */
                   <motion.div
-                    initial={{ opacity: 0, scale: 0.95 }}
+                    initial={{ opacity: 0, scale: 0.96 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="text-center py-4"
+                    className="py-4 max-w-md mx-auto"
                   >
-                    <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto mb-4">
-                      <CheckCircle size={32} />
+                    <div className="text-center mb-5">
+                      <div className="w-14 h-14 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center mx-auto mb-3">
+                        <Lock size={26} />
+                      </div>
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300 glass px-3 py-1 rounded-full border border-cyan-500/30">
+                        Test Submitted Successfully
+                      </span>
+                      <h3 className="text-2xl font-extrabold text-white mt-3 mb-1.5">
+                        Unlock Your Complete Diagnostic Report
+                      </h3>
+                      <p className="text-slate-400 text-xs">
+                        Enter your details below to view your 205–805 scaled score, section percentiles, topic breakdown, and question-by-question explanations.
+                      </p>
                     </div>
 
-                    <span className="text-xs font-semibold uppercase tracking-wider text-cyan-300 glass px-3 py-1 rounded-full border border-cyan-500/30">
-                      Mock 01 Diagnostic Report Completed
-                    </span>
+                    <form onSubmit={handleLeadFormSubmit} className="space-y-3.5 text-left">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Full Name <span className="text-rose-400">*</span>
+                        </label>
+                        <div className="relative">
+                          <User size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            required
+                            value={leadName}
+                            onChange={(e) => setLeadName(e.target.value)}
+                            placeholder="Enter your full name"
+                            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/90 border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 transition-colors"
+                          />
+                        </div>
+                      </div>
 
-                    <h3 className="text-3xl font-extrabold text-white mt-3 mb-2">
-                      Predicted GMAT Score: <span className="text-gradient">{report.totalScaled} / 805</span>
-                    </h3>
-                    <p className="text-slate-400 text-xs max-w-md mx-auto mb-6">
-                      Performance Summary: You answered <strong>{report.answeredCount}</strong> of 64 questions with <strong>{report.totalCorrect}</strong> correct ({report.totalAccuracy}% accuracy).
-                    </p>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Email Address <span className="text-rose-400">*</span>
+                        </label>
+                        <div className="relative">
+                          <Mail size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="email"
+                            required
+                            value={leadEmail}
+                            onChange={(e) => setLeadEmail(e.target.value)}
+                            placeholder="you@example.com"
+                            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/90 border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 transition-colors"
+                          />
+                        </div>
+                      </div>
 
-                    {/* Section Breakdown Pills */}
-                    <div className="grid grid-cols-3 gap-3 mb-6 text-left max-w-lg mx-auto">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Phone Number <span className="text-rose-400">*</span>
+                        </label>
+                        <div className="relative">
+                          <Phone size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="tel"
+                            required
+                            value={leadPhone}
+                            onChange={(e) => setLeadPhone(e.target.value)}
+                            placeholder="+91 98765 43210"
+                            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/90 border border-white/15 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 transition-colors"
+                          />
+                        </div>
+                      </div>
+
+                      {leadFormError && (
+                        <div className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+                          {leadFormError}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={isSubmittingLead}
+                        className="btn-primary w-full py-3 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-xl shadow-indigo-500/20 disabled:opacity-60"
+                      >
+                        {isSubmittingLead ? (
+                          <>
+                            <Loader2 size={16} className="animate-spin" />
+                            <span>Generating Complete Report...</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>Unlock Complete Diagnostic Report</span>
+                            <ArrowRight size={16} />
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  </motion.div>
+                ) : (
+                  /* Complete Diagnostic Score Report across all 64 questions */
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.97 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="py-2 space-y-5"
+                  >
+                    {/* Header Summary */}
+                    <div className="text-center">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300 glass px-3 py-1 rounded-full border border-emerald-500/30 mb-2">
+                        <CheckCircle size={13} />
+                        <span>Complete Diagnostic Report • {leadName || 'Candidate'}</span>
+                      </div>
+
+                      <h3 className="text-3xl font-extrabold text-white mt-1 mb-1">
+                        Predicted GMAT Score: <span className="text-gradient">{report.totalScaled} / 805</span>
+                      </h3>
+                      <p className="text-cyan-300 text-xs font-semibold mb-2">
+                        Estimated Overall Standing: {report.overallPercentile}
+                      </p>
+
+                      {/* 4 Quick Stat Pills */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-left mt-3">
+                        <div className="glass p-2.5 rounded-xl border border-white/10 bg-white/[0.02]">
+                          <span className="text-[10px] text-slate-400 block">Correct</span>
+                          <span className="text-base font-bold text-emerald-400">{report.totalCorrect} / 64</span>
+                        </div>
+                        <div className="glass p-2.5 rounded-xl border border-white/10 bg-white/[0.02]">
+                          <span className="text-[10px] text-slate-400 block">Incorrect</span>
+                          <span className="text-base font-bold text-rose-400">{report.incorrectCount}</span>
+                        </div>
+                        <div className="glass p-2.5 rounded-xl border border-white/10 bg-white/[0.02]">
+                          <span className="text-[10px] text-slate-400 block">Unanswered</span>
+                          <span className="text-base font-bold text-amber-400">{report.unansweredCount}</span>
+                        </div>
+                        <div className="glass p-2.5 rounded-xl border border-white/10 bg-white/[0.02]">
+                          <span className="text-[10px] text-slate-400 block">Accuracy / Time</span>
+                          <span className="text-base font-bold text-cyan-400">
+                            {report.totalAccuracy}% • {formatTimer(Math.max(0, 8100 - timerSeconds))}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Section Breakdown */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
                       <div className="glass p-3 rounded-2xl border border-white/10 bg-white/[0.02]">
                         <span className="text-[11px] text-slate-400 block">Quantitative (21Q)</span>
-                        <span className="text-lg font-bold text-cyan-400">{report.quant.scaled} / 90</span>
-                        <span className="text-[10px] text-emerald-400 block">{report.quant.correct}/{report.quant.total} Correct ({report.quant.pct})</span>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-lg font-bold text-cyan-400">{report.quant.scaled} / 90</span>
+                          <span className="text-[10px] text-cyan-300">{report.quant.pct}</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden my-1.5">
+                          <div
+                            className="h-full bg-cyan-400 rounded-full"
+                            style={{ width: `${Math.round((report.quant.correct / report.quant.total) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-emerald-400 block">
+                          {report.quant.correct}/{report.quant.total} Correct ({Math.round((report.quant.correct / report.quant.total) * 100)}%)
+                        </span>
                       </div>
+
                       <div className="glass p-3 rounded-2xl border border-white/10 bg-white/[0.02]">
                         <span className="text-[11px] text-slate-400 block">Verbal (23Q)</span>
-                        <span className="text-lg font-bold text-indigo-400">{report.verbal.scaled} / 90</span>
-                        <span className="text-[10px] text-emerald-400 block">{report.verbal.correct}/{report.verbal.total} Correct ({report.verbal.pct})</span>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-lg font-bold text-indigo-400">{report.verbal.scaled} / 90</span>
+                          <span className="text-[10px] text-indigo-300">{report.verbal.pct}</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden my-1.5">
+                          <div
+                            className="h-full bg-indigo-400 rounded-full"
+                            style={{ width: `${Math.round((report.verbal.correct / report.verbal.total) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-emerald-400 block">
+                          {report.verbal.correct}/{report.verbal.total} Correct ({Math.round((report.verbal.correct / report.verbal.total) * 100)}%)
+                        </span>
                       </div>
+
                       <div className="glass p-3 rounded-2xl border border-white/10 bg-white/[0.02]">
                         <span className="text-[11px] text-slate-400 block">Data Insights (20Q)</span>
-                        <span className="text-lg font-bold text-purple-400">{report.di.scaled} / 90</span>
-                        <span className="text-[10px] text-emerald-400 block">{report.di.correct}/{report.di.total} Correct ({report.di.pct})</span>
+                        <div className="flex items-baseline justify-between">
+                          <span className="text-lg font-bold text-purple-400">{report.di.scaled} / 90</span>
+                          <span className="text-[10px] text-purple-300">{report.di.pct}</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden my-1.5">
+                          <div
+                            className="h-full bg-purple-400 rounded-full"
+                            style={{ width: `${Math.round((report.di.correct / report.di.total) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-emerald-400 block">
+                          {report.di.correct}/{report.di.total} Correct ({Math.round((report.di.correct / report.di.total) * 100)}%)
+                        </span>
                       </div>
                     </div>
 
-                    {/* Prominent Action CTA Buttons as Requested */}
-                    <div className="space-y-3 max-w-md mx-auto">
+                    {/* Topic-wise & Difficulty Breakdown */}
+                    <div className="grid sm:grid-cols-2 gap-3 text-left">
+                      <div className="glass p-3.5 rounded-2xl border border-white/10 bg-white/[0.02]">
+                        <h4 className="text-xs font-bold text-white uppercase tracking-wider mb-2.5">
+                          Topic-Wise Accuracy
+                        </h4>
+                        <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                          {report.topicBreakdown.map((t) => (
+                            <div key={`${t.section}-${t.topic}`} className="text-xs">
+                              <div className="flex items-center justify-between mb-0.5">
+                                <span className="text-slate-300 truncate pr-2">
+                                  {t.topic} <span className="text-[10px] text-slate-500">({t.section})</span>
+                                </span>
+                                <span
+                                  className={`font-semibold text-[11px] ${
+                                    t.accuracy >= 70
+                                      ? 'text-emerald-400'
+                                      : t.accuracy >= 40
+                                      ? 'text-amber-400'
+                                      : 'text-rose-400'
+                                  }`}
+                                >
+                                  {t.correct}/{t.total} ({t.accuracy}%)
+                                </span>
+                              </div>
+                              <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    t.accuracy >= 70
+                                      ? 'bg-emerald-400'
+                                      : t.accuracy >= 40
+                                      ? 'bg-amber-400'
+                                      : 'bg-rose-400'
+                                  }`}
+                                  style={{ width: `${t.accuracy}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="glass p-3.5 rounded-2xl border border-white/10 bg-white/[0.02]">
+                        <h4 className="text-xs font-bold text-white uppercase tracking-wider mb-2.5">
+                          Difficulty Calibration
+                        </h4>
+                        <div className="space-y-2.5">
+                          {report.difficultyBreakdown.map((d) => (
+                            <div key={d.difficulty} className="text-xs">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-slate-300 font-medium">{d.difficulty}</span>
+                                <span className="text-slate-300 font-semibold">
+                                  {d.correct}/{d.total} ({d.accuracy}%)
+                                </span>
+                              </div>
+                              <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-gradient-to-r from-indigo-400 to-cyan-400 rounded-full"
+                                  style={{ width: `${d.accuracy}%` }}
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Question-by-Question Review & Explanations */}
+                    <div className="glass p-3.5 rounded-2xl border border-white/10 bg-white/[0.02] text-left">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <h4 className="text-xs font-bold text-white uppercase tracking-wider">
+                          Question-by-Question Solutions (64 Qs)
+                        </h4>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(['all', 'correct', 'incorrect', 'unanswered'] as const).map((f) => (
+                            <button
+                              key={f}
+                              onClick={() => setReviewFilter(f)}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold capitalize cursor-pointer transition-colors ${
+                                reviewFilter === f
+                                  ? 'bg-cyan-500 text-slate-950'
+                                  : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {f}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 mb-3">
+                        {(['All', 'Quantitative', 'Verbal', 'Data Insights'] as const).map((sec) => (
+                          <button
+                            key={sec}
+                            onClick={() => setReviewSectionFilter(sec)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-medium cursor-pointer transition-colors ${
+                              reviewSectionFilter === sec
+                                ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/40'
+                                : 'bg-white/5 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {sec}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                        {report.questionResults
+                          .filter((q) => (reviewFilter === 'all' ? true : q.status === reviewFilter))
+                          .filter((q) => (reviewSectionFilter === 'All' ? true : q.section === reviewSectionFilter))
+                          .map((q) => (
+                            <div
+                              key={q.id}
+                              className="p-3 rounded-xl bg-slate-900/70 border border-white/10 space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-bold text-white">
+                                  Q{q.num} • {q.section} ({q.topic})
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold ${
+                                    q.status === 'correct'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : q.status === 'incorrect'
+                                      ? 'bg-rose-500/20 text-rose-300'
+                                      : 'bg-amber-500/20 text-amber-300'
+                                  }`}
+                                >
+                                  {q.status === 'correct' && <CheckCircle2 size={11} />}
+                                  {q.status === 'incorrect' && <XCircle size={11} />}
+                                  {q.status === 'unanswered' && <HelpCircle size={11} />}
+                                  <span className="capitalize">{q.status}</span>
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-300 line-clamp-2">
+                                <MathText text={q.questionText} />
+                              </div>
+                              <div className="flex items-center gap-4 text-[11px]">
+                                <span className="text-slate-400">
+                                  Your Answer:{' '}
+                                  <strong className={q.isCorrect ? 'text-emerald-400' : 'text-rose-400'}>
+                                    {q.userAnswer || 'Skipped'}
+                                  </strong>
+                                </span>
+                                <span className="text-slate-400">
+                                  Correct Answer: <strong className="text-emerald-400">{q.correctAnswer}</strong>
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-300 bg-white/[0.03] p-2 rounded-lg border border-white/5">
+                                <span className="font-semibold text-cyan-300">Explanation: </span>
+                                <MathText text={q.explanation} />
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+
+                    {/* Prominent Action CTA Buttons */}
+                    <div className="space-y-2.5 max-w-md mx-auto pt-1">
                       <button
                         onClick={handleRedirectToLogin}
-                        className="btn-primary w-full py-3.5 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-xl shadow-indigo-500/20"
+                        className="btn-primary w-full py-3 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-xl shadow-indigo-500/20"
                       >
                         <span>For More Mocks, Upgrade & Purchase / Login</span>
                         <ArrowRight size={16} />
@@ -771,7 +1225,7 @@ export default function MockTests() {
 
                       <button
                         onClick={handleRetakeTest}
-                        className="btn-ghost w-full py-2.5 text-xs text-slate-400 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
+                        className="btn-ghost w-full py-2 text-xs text-slate-400 hover:text-white flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <RotateCcw size={13} />
                         <span>Retake Mock 01 Diagnostic</span>
